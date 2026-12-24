@@ -3,3 +3,5 @@
 *.lock
 *.log
 interactions.jsonl
+.local_version
+.sync.*
