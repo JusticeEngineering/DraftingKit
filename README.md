@@ -34,6 +34,12 @@ Model: [NASA 3D Resources](https://github.com/nasa/NASA-3D-Resources)
 - **Zero dependencies.** The core imports nothing beyond the Swift standard
   library — no Foundation, no simd, no Dispatch — and runs on Linux.
 
+## Browser preview
+
+The [WebAssembly prototype](Web/README.md) runs DraftingCore in a Web Worker.
+Open a local STL, inspect four projections, and download scale-accurate SVGs
+individually or as a ZIP. The standalone HTML works offline.
+
 ## Quick start
 
 ```swift

@@ -34,6 +34,22 @@ struct STLTests {
         expectUnitCube(mesh)
     }
 
+    @Test func asciiWithLargeApparentBinaryCount() throws {
+        let cube = try fixtureBytes("cube-ascii")
+        let padded = Array(repeating: UInt8(32), count: 84) + cube
+        expectUnitCube(try STL.parse(padded))
+    }
+
+    @Test func excessiveBinaryCountIsTruncated() {
+        #expect(throws: STLError.truncated) {
+            _ = try STL.parse([UInt8](repeating: 0xff, count: 84))
+        }
+    }
+
+    @Test func binaryWithTrailingBytes() throws {
+        expectUnitCube(try STL.parse(fixtureBytes("cube-binary") + [1, 2, 3]))
+    }
+
     @Test func binaryAndASCIIAgreeExactly() throws {
         let binary = try STL.parse(fixtureBytes("cube-binary"))
         let ascii = try STL.parse(fixtureBytes("cube-ascii"))

@@ -67,7 +67,7 @@ func gridCell(_ value: Double, _ cellSize: Double) -> Int64 {
 @inline(__always)
 func ceilToInt(_ value: Double) -> Int {
     guard value.isFinite, value > 0 else { return 0 }
-    if value >= 9.2e18 { return Int.max }
+    if value >= Double(Int.max) { return Int.max }
     let truncated = Int(value)
     return Double(truncated) == value ? truncated : truncated + 1
 }

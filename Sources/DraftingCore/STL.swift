@@ -21,21 +21,17 @@ public enum STL {
         guard !bytes.isEmpty else { throw STLError.empty }
 
         let soup: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)]
-        if let declared = binaryTriangleCount(bytes), 84 + 50 * declared == bytes.count {
+        let count = binaryTriangleCount(bytes)
+        if let declared = count, 84 + 50 * declared == bytes.count {
             // Exact binary size match — unambiguous, even if the 80-byte
             // header happens to start with "solid".
             soup = parseBinary(bytes, triangleCount: declared)
         } else if startsWithSolid(bytes) {
             soup = try parseASCII(bytes)
-        } else if let declared = binaryTriangleCount(bytes) {
-            if 84 + 50 * declared <= bytes.count {
-                // Trailing junk after the last triangle: tolerate it.
-                soup = parseBinary(bytes, triangleCount: declared)
-            } else {
-                throw STLError.truncated
-            }
+        } else if let declared = count {
+            // Trailing junk after the last triangle: tolerate it.
+            soup = parseBinary(bytes, triangleCount: declared)
         } else {
-            // Shorter than a binary header and not ASCII.
             throw STLError.truncated
         }
 
@@ -62,13 +58,15 @@ public enum STL {
 
     // MARK: Binary
 
-    /// Declared triangle count if `bytes` is at least header-sized, else nil.
+    /// Declared count only when all records fit. Bytes 80...83 may be ASCII,
+    /// so check before converting to Int or multiplying by 50 on wasm32.
     private static func binaryTriangleCount(_ bytes: [UInt8]) -> Int? {
         guard bytes.count >= 84 else { return nil }
         let n = UInt32(bytes[80])
             | UInt32(bytes[81]) << 8
             | UInt32(bytes[82]) << 16
             | UInt32(bytes[83]) << 24
+        guard UInt64(n) <= UInt64((bytes.count - 84) / 50) else { return nil }
         return Int(n)
     }
 
