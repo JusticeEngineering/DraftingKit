@@ -32,16 +32,84 @@ function browserWASI(memory) {
   };
 }
 
-self.onmessage = async ({data: {module, bytes, units, scale, hidden}}) => {
+// Compute the ZIP checksum here while the original Swift bytes are available.
+// Downloads can then reuse immutable Blobs without decoding or copying the SVG.
+const crcTable = Uint32Array.from({length: 256}, (_, n) => {
+  for (let i = 0; i < 8; i++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0);
+  return n;
+});
+
+function crc32(bytes) {
+  let crc = -1;
+  for (let i = 0; i < bytes.length; i++) crc = (crc >>> 8) ^ crcTable[(crc ^ bytes[i]) & 255];
+  return ~crc;
+}
+
+// Dense views can have hundreds of thousands of polylines. Draw only the
+// screen copy in batches off the UI thread, keeping every vertex in the SVG.
+async function makePreview(svg, text) {
+  if (svg.size <= 512 * 1024) return {markup: text};
+  if (typeof OffscreenCanvas === 'undefined') return {bitmap: svg};
+  const [, w, h] = text.match(/viewBox="0 0 (\S+) ([^"]+)"/);
+  const scale = 2048 / Math.max(w, h);
+  const canvas = new OffscreenCanvas(Math.ceil(w * scale), Math.ceil(h * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx || !canvas.convertToBlob) return {bitmap: svg};
+  ctx.scale(scale, scale);
+  ctx.lineCap = ctx.lineJoin = 'round';
+  // Input is exclusively DraftingCore's numeric SVG serializer.
+  for (const group of text.matchAll(/<g class="(visible|hidden)"[^>]*>([\s\S]*?)<\/g>/g)) {
+    const hidden = group[1] === 'hidden';
+    ctx.strokeStyle = hidden ? '#788c99' : '#102c40';
+    ctx.lineWidth = (hidden ? 1.25 : 2.5) / scale;
+    ctx.setLineDash(hidden ? [8 / scale, 6 / scale] : []);
+    let batch = [];
+    for (const line of group[2].matchAll(/<polyline points="([^"]+)"/g)) {
+      batch.push('M' + line[1]);
+      if (batch.length === 1024) {
+        ctx.stroke(new Path2D(batch.join('')));
+        batch = [];
+      }
+    }
+    if (batch.length) ctx.stroke(new Path2D(batch.join('')));
+  }
+  const bitmap = await canvas.convertToBlob();
+  canvas.width = canvas.height = 1;
+  return {bitmap};
+}
+
+// Ask for a single transferable chunk at a time. A file:// page and its
+// blob worker can have distinct opaque origins in WebKit.
+function readChunk(offset) {
+  return new Promise(resolve => {
+    self.onmessage = ({data}) => resolve(data);
+    postMessage({offset});
+  });
+}
+
+self.onmessage = async ({data: {module, byteLength, units, scale, hidden}}) => {
   try {
+    // Both reserve and parseMesh take a signed wasm32 Int.
+    if (byteLength > 0x7fffffff) {
+      postMessage({error: 'This file exceeds the 2 GiB address range of the STL reader.'});
+      return;
+    }
     const {exports: engine} = await WebAssembly.instantiate(module, {
       wasi_snapshot_preview1: browserWASI(() => engine.memory)
     });
     engine._initialize();
     const start = performance.now();
-    const address = engine.reserve(bytes.length);
-    new Uint8Array(engine.memory.buffer, address, bytes.length).set(bytes);
-    const triangles = engine.parseMesh(bytes.length);
+    const address = engine.reserve(byteLength);
+    const input = new Uint8Array(engine.memory.buffer, address, byteLength);
+    let offset = 0;
+    while (offset < byteLength) {
+      const bytes = await readChunk(offset);
+      input.set(new Uint8Array(bytes), offset);
+      offset += bytes.byteLength;
+    }
+    self.onmessage = null;
+    postMessage({progress: 'Building mesh…'});
+    const triangles = engine.parseMesh(byteLength);
     if (!triangles) {
       postMessage({error: 'No usable triangles found. Choose a valid ASCII or binary STL.'});
       return;
@@ -49,6 +117,7 @@ self.onmessage = async ({data: {module, bytes, units, scale, hidden}}) => {
     const size = [0, 1, 2].map(i => engine.extent(i) * units);
     const views = [];
     for (const [index, name] of ['Plan', 'Isometric', 'Front', 'Right'].entries()) {
+      postMessage({progress: (index + 1) + ' of 4 · ' + name});
       const denominator = name === 'Isometric' ? scale * 2 : scale;
       const dashed = hidden === 'all' || (hidden === 'front' && name === 'Front');
       const length = engine.renderView(index, units, denominator, Number(dashed));
@@ -57,9 +126,11 @@ self.onmessage = async ({data: {module, bytes, units, scale, hidden}}) => {
         return;
       }
       const output = new Uint8Array(engine.memory.buffer, engine.outputAddress(), length);
-      views.push({name, denominator, svg: new TextDecoder().decode(output)});
+      const svg = new Blob([output], {type: 'image/svg+xml'});
+      const preview = await makePreview(svg, new TextDecoder().decode(output));
+      views.push({name, denominator, svg, checksum: crc32(output), ...preview});
     }
-    postMessage({triangles, size, views, elapsed: performance.now() - start});
+    postMessage({triangles, size, views, memory: engine.memory.buffer.byteLength, elapsed: performance.now() - start});
   } catch (error) {
     console.error(error);
     postMessage({error: 'This model could not be drawn. Try a smaller STL or simplify its geometry.'});

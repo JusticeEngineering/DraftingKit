@@ -34,7 +34,10 @@
     <section class="work" aria-labelledby="title">
       <div class="toolbar">
         <h1 id="title">Drawing sheet</h1>
-        <span id="status" role="status">Starting WebAssembly…</span>
+        <div class="activity">
+          <span id="status" role="status">Starting WebAssembly…</span>
+          <button id="cancel" hidden>Cancel</button>
+        </div>
       </div>
       <div id="error" role="alert" hidden></div>
       <div class="paper">

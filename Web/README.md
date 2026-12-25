@@ -60,10 +60,18 @@ It calls `makeLineDrawing` and the Swift SVG serializer for each projection.
 The page compiles the module once, gives each job a fresh worker and terminates
 superseded jobs. The WASI adapter in `worker.js` provides no filesystem access.
 
-The prototype limits each input to 16 MiB and stops jobs after 60 seconds.
-Geometry complexity also affects memory and run time. A rejected file leaves
-the previous set available. The browser must support WebAssembly, Web Workers,
-BigInt, and gzip via DecompressionStream.
+The worker requests 4 MiB chunks and copies each into Swift's input buffer.
+The page shows file reading, mesh building and projection progress. **Cancel**
+stops the worker and restores the last complete set. The same happens after
+two minutes without a progress update. Memory depends on geometry, hidden
+lines and browser limits. The entire mesh must fit in WebAssembly memory.
+The signed wasm32 byte count cannot represent files of 2 GiB or more.
+
+For SVGs over 512 KiB, the worker draws a 2048-pixel preview with
+`OffscreenCanvas` when available. This keeps large collections of line
+elements out of the page. Individual downloads and ZIP entries both use the
+original Swift SVG bytes. Hover over the elapsed time to see the worker's
+WebAssembly memory high-water mark, which excludes browser and graphics memory.
 
 ## Offline browser tests
 
@@ -90,3 +98,10 @@ The tests disable networking, compare individual downloads with ZIP entries,
 exercise controls and error recovery, and save downloads, screenshots and
 `verification.json` under `Web/dist/<browser>/`. Only the test runner reads
 native reference SVGs.
+
+Run `node Web/test-scale.cjs` to generate temporary binary STL fixtures of
+10,000, 100,000 and 350,000 triangles. The largest is 17,500,084 bytes.
+The test checks cancellation, all four projections and ZIP integrity, and
+reports first load, render time, WebAssembly memory and export time. The
+same `BROWSER` setting applies. To use your own large files, pass their paths
+as arguments. The test removes its temporary files when it exits.

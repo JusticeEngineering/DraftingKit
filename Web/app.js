@@ -28,13 +28,19 @@ function save(blob, name) {
 }
 
 function saveView(view) {
-  save(new Blob([view.svg], {type: 'image/svg+xml'}), view.name + '.svg');
+  save(view.svg, view.name + '.svg');
 }
 
 function preview(view) {
+  if (view.bitmap) {
+    const image = new Image();
+    image.alt = '';
+    image.src = view.url ||= URL.createObjectURL(view.bitmap);
+    return image;
+  }
   // Only the Swift serializer supplies markup. Screen line weights are set
   // by CSS on this copy. Never reserialize it to produce a download.
-  const doc = new DOMParser().parseFromString(view.svg, 'image/svg+xml');
+  const doc = new DOMParser().parseFromString(view.markup, 'image/svg+xml');
   const svg = document.importNode(doc.documentElement, true);
   svg.setAttribute('aria-hidden', 'true');
   return svg;
@@ -82,8 +88,6 @@ function setControls({units, scale, hidden}) {
 function display(result) {
   const {source, options, triangles, size, views, elapsed} = result;
   sheet.replaceChildren(...views.map(card));
-  const title = source.name.replace(/\.stl$/i, '').replace(/[-_]+/g, ' ');
-  byId('title').textContent = title || 'Drawing sheet';
   byId('filename').textContent = source.name;
   byId('filename').title = source.name;
   byId('stats').textContent = triangles.toLocaleString() + ' triangles · Z up';
@@ -91,14 +95,22 @@ function display(result) {
   for (const [i, key] of ['width', 'depth', 'height'].entries()) {
     byId(key).textContent = size[i].toLocaleString('en-US', {maximumFractionDigits: 2}) + ' mm';
   }
-  byId('elapsed').textContent = Math.max(1, Math.round(elapsed)) + ' ms';
+  byId('elapsed').textContent = elapsed < 1000 ? Math.max(1, Math.round(elapsed)) + ' ms' : (elapsed / 1000).toFixed(1) + ' s';
+  byId('elapsed').title = Math.ceil(result.memory / 1048576) + ' MiB peak WebAssembly memory';
   if (dialog.open) showDetail(detailIndex);
 }
 
-function finish(error) {
+function stopWorker() {
   active?.worker?.terminate();
   clearTimeout(active?.timer);
   active = null;
+}
+
+function finish(error) {
+  stopWorker();
+  byId('cancel').hidden = true;
+  if (!current) byId('filename').textContent = 'No model selected';
+  byId('title').textContent = current?.source.name.replace(/\.stl$/i, '').replace(/[-_]+/g, ' ') || 'Drawing sheet';
   setControls(current?.options || defaults);
   sheet.setAttribute('aria-busy', 'false');
   sheet.inert = false;
@@ -110,29 +122,49 @@ function finish(error) {
 }
 
 async function draw(source, options = settings()) {
-  active?.worker?.terminate();
-  clearTimeout(active?.timer);
+  stopWorker();
   const job = active = {source};
   setControls(options);
   sheet.setAttribute('aria-busy', 'true');
   sheet.inert = true;
   byId('saveAll').disabled = true;
   byId('status').classList.remove('ready');
-  byId('status').textContent = 'Drawing…';
+  byId('title').textContent = source.name;
+  byId('cancel').hidden = false;
   byId('error').hidden = true;
-  if (source.size > 16 * 1024 * 1024) {
-    finish('Choose an STL under 16 MiB for this preview.');
-    return;
+  function progress(message) {
+    byId('status').textContent = message;
+    clearTimeout(job.timer);
+    job.timer = setTimeout(() => {
+      if (active === job) finish('No progress for two minutes. Try simplifying the mesh.');
+    }, 120000);
   }
-  job.timer = setTimeout(() => finish('Drawing timed out. Try a simpler STL.'), 60000);
+  progress('Opening STL…');
   try {
     modulePromise ||= compileEngine();
-    const [module, bytes] = await Promise.all([modulePromise, source.arrayBuffer()]);
+    const module = await modulePromise;
     if (active !== job) return;
     job.worker = new Worker(workerURL);
-    job.worker.onmessage = ({data}) => {
+    job.worker.onmessage = async ({data}) => {
       if (active !== job) return;
+      if (data.offset !== undefined) {
+        try {
+          const end = Math.min(data.offset + 4 * 1024 * 1024, source.size);
+          const bytes = await source.slice(data.offset, end).arrayBuffer();
+          if (active !== job) return;
+          if (bytes.byteLength !== end - data.offset) throw new Error('Incomplete file');
+          progress('Reading STL · ' + Math.round(end / source.size * 100) + '%');
+          job.worker.postMessage(bytes, [bytes]);
+        } catch {
+          if (active === job) finish('Unable to read the STL. Open the file again.');
+        }
+        return;
+      }
+      if (data.progress) return progress(data.progress);
       if (!data.error) {
+        for (const view of current?.views || []) {
+          if (view.url) URL.revokeObjectURL(view.url);
+        }
         current = {...data, source, options};
         display(current);
       }
@@ -141,13 +173,14 @@ async function draw(source, options = settings()) {
     job.worker.onerror = () => {
       if (active === job) finish('The browser could not run the WebAssembly worker.');
     };
-    job.worker.postMessage({module, bytes: new Uint8Array(bytes), ...options}, [bytes]);
+    job.worker.postMessage({module, byteLength: source.size, ...options});
   } catch (error) {
     console.error(error);
     if (active === job) finish('Could not open this drawing. Check the file and use a current WebAssembly browser.');
   }
 }
 
+byId('cancel').onclick = () => finish();
 byId('saveAll').onclick = () => save(zipViews(current.views), current.source.name.replace(/\.stl$/i, '') + '-views.zip');
 byId('open').onclick = () => byId('upload').click();
 byId('upload').onchange = event => {

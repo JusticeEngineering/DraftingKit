@@ -28,6 +28,10 @@ main {display:grid; grid-template-columns:minmax(0,1fr) 308px; min-height:calc(1
   background:radial-gradient(#ccd6db 0.75px, transparent 0.85px) 0 0/15px 15px;
 }
 .toolbar {height:78px; gap:15px; justify-content:space-between}
+.activity {display:flex; align-items:center; gap:12px}
+#cancel {border:1px solid #a4b4bc; background:white; padding:7px 10px; font-size:13px}
+#cancel[hidden] {display:none}
+#cancel:hover {color:var(--accent)}
 h1 {font-size:clamp(21px,2vw,30px); letter-spacing:-.85px; font-weight:630; text-overflow:ellipsis; overflow:hidden; white-space:nowrap}
 #status {font-size:13px; font-weight:500; color:#455e6b; white-space:nowrap}
 #status::before {content:""; display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:8px; background:#c45320; vertical-align:1px}
@@ -41,7 +45,7 @@ article {display:grid; min-height:0; grid-template-rows:minmax(0,1fr) 48px}
 article:nth-child(odd) {border-right:1px solid var(--rule)}
 article:nth-child(-n+2) {border-bottom:1px solid var(--rule)}
 .drawing {position:relative; cursor:zoom-in; margin:10px 10px 0; border-radius:0}
-.drawing svg,#detail svg {position:absolute; inset:6%; width:88%; height:88%; overflow:visible}
+.drawing :is(svg,img),#detail :is(svg,img) {position:absolute; inset:6%; width:88%; height:88%; overflow:visible; object-fit:contain}
 .drawing:hover .visible {stroke:#145c84}
 .visible {stroke:#102c40}
 .visible polyline,.hidden polyline {vector-effect:non-scaling-stroke; stroke-width:1.4px; stroke-linejoin:round; stroke-linecap:round}
@@ -130,6 +134,8 @@ dialog::backdrop {background:#0a1b28a8}
   .primary {padding:0 10px; font-size:13px}
   .work {padding:0 12px}
   #status {font-size:12px}
+  .toolbar:has(#cancel:not([hidden])) h1 {display:none}
+  .activity {justify-content:space-between; flex:1}
   .paper {padding:7px}
   #sheet {grid-template:repeat(4,270px)/minmax(0,1fr)}
   #sheet::after {display:none}
