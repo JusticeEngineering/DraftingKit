@@ -15,7 +15,8 @@ const names = ['Plan', 'Isometric', 'Front', 'Right'];
 
 async function test(browser) {
   fs.mkdirSync(output, {recursive: true});
-  const page = await browser.newPage({offline: true, viewport: {width: 1440, height: 918}});
+  const context = await browser.newContext({offline: true, viewport: {width: 1440, height: 918}});
+  const page = await context.newPage();
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -30,12 +31,13 @@ async function test(browser) {
     assert.equal(await page.locator('#error').isHidden(), valid, await page.locator('#error').textContent());
     assert.equal(await page.locator('.drawing svg').count(), 4);
   };
-  const download = async (button, filename) => {
+  const download = async (button, filename, folder = output) => {
     const pending = page.waitForEvent('download');
     await button.click();
     const file = await pending;
     if (filename) assert.equal(file.suggestedFilename(), filename);
-    const target = path.join(output, file.suggestedFilename());
+    fs.mkdirSync(folder, {recursive: true});
+    const target = path.join(folder, file.suggestedFilename());
     await file.saveAs(target);
     return target;
   };
@@ -102,6 +104,11 @@ async function test(browser) {
   assert.match(await page.locator('#stats').textContent(), /^12 triangles/);
   await upload(path.join(resources, 'cube-ascii.stl'));
   assert.deepEqual(await views(), cube);
+  await checkStandalone(page, upload, download);
+  await page.locator('#units').selectOption('0');
+  await ready();
+  await upload(path.join(resources, 'cube-ascii.stl'));
+  assert.deepEqual(await views(), cube);
   await page.evaluate(() => {
     const payload = new DataTransfer();
     payload.items.add(new File([new Uint8Array(84).fill(255)], 'broken.stl'));
@@ -122,6 +129,57 @@ async function test(browser) {
   assert.deepEqual(errors, []);
   fs.writeFileSync(path.join(output, 'verification.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(report);
+}
+
+// A valid SVG and a valid ZIP can both open on a blank corner. Exercise
+// the downloaded document itself, including screen and print layout.
+async function checkStandalone(page, upload, download) {
+  const buffer = fs.readFileSync(path.join(resources, 'cube-binary.stl'));
+  for (let i = 84; i < buffer.length; i += 50) {
+    for (let j = i + 12; j < i + 48; j += 4) {
+      buffer.writeFloatLE(buffer.readFloatLE(j) * 656, j);
+    }
+  }
+  await upload({name: 'large.stl', mimeType: 'model/stl', buffer});
+  assert.equal(await page.locator('#width').textContent(), '656 mm');
+  const plan = page.getByRole('button', {name: 'Download Plan SVG'});
+  assert.match(await plan.getAttribute('title'), /67\.1 × 67\.1 mm/);
+  await page.locator('#units').selectOption('1000');
+  await page.locator('#sheet[aria-busy=false]').waitFor();
+  assert.equal(await page.locator('#width').textContent(), '656,000 mm');
+  const file = await download(plan, 'Plan.svg', path.join(output, 'oversize'));
+  const doc = await page.context().newPage();
+  try {
+    await doc.setViewportSize({width: 1002, height: 665});
+    await doc.goto(pathToFileURL(file).href);
+    const bounds = await doc.locator('svg').boundingBox();
+    assert(bounds.width <= 1002 && bounds.height <= 665);
+    const image = await doc.screenshot();
+    const ink = await page.evaluate(async data => {
+      const img = new Image();
+      img.src = 'data:image/png;base64,' + data;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const pixels = ctx.getImageData(0, 0, img.width, img.height).data;
+      let count = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] < 220 && pixels[i + 3] > 0) count++;
+      }
+      return count;
+    }, image.toString('base64'));
+    assert(ink > 1000, 'The downloaded SVG should have visible ink at normal browser zoom');
+    const width = parseFloat(await doc.locator('svg').getAttribute('width'));
+    assert(Math.abs(width - 65601.48) < 0.01);
+    await doc.emulateMedia({media: 'print'});
+    const print = await doc.locator('svg').boundingBox();
+    assert(Math.abs(print.width - width * 96 / 25.4) < 1, 'Physical print scale must survive screen fitting');
+  } finally {
+    await doc.close();
+  }
 }
 
 async function run() {

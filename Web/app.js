@@ -6,7 +6,7 @@ const sample = new File(
   [base64(byId('sample').textContent)],
   new TextDecoder().decode(base64(byId('sample').dataset.name))
 );
-const defaults = {units: 1000, scale: 10, hidden: 'front'};
+const defaults = {units: 0, scale: 10, hidden: 'front'};
 const dialog = document.querySelector('dialog');
 const sheet = byId('sheet');
 let modulePromise, active, current, detailIndex;
@@ -63,7 +63,7 @@ function card(view, index) {
   for (const button of item.querySelectorAll('button')) {
     const download = button.classList.contains('download');
     const label = download ? 'Download ' + view.name + ' SVG' : 'Enlarge ' + view.name;
-    button.title = label;
+    button.title = download ? label + ' · ' + view.paperSize : label;
     button.setAttribute('aria-label', label);
     button.onclick = () => download ? saveView(view) : showDetail(index);
   }
@@ -79,6 +79,12 @@ function settings() {
 }
 
 function setControls({units, scale, hidden}) {
+  byId('autoUnits').textContent = current && units === 0
+    ? 'Auto · ' + (current.unitSize === 1 ? 'Millimeters (mm)' : 'Meters (m)')
+    : 'Auto (estimate)';
+  byId('unitsHint').textContent = units === 0
+    ? 'Estimated units. Check dimensions below.'
+    : 'Manual units apply to new files too.';
   byId('units').value = units;
   byId('scale').value = scale;
   byId('isoScale').textContent = 'Isometric exports at 1:' + (scale * 2);

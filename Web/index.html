@@ -59,9 +59,11 @@
         <h2>Drawing settings</h2>
         <label for="units">Model units</label>
         <select id="units">
+          <option id="autoUnits" value="0">Auto (estimate)</option>
           <option value="1000">Meters (m)</option><option value="10">Centimeters (cm)</option>
           <option value="1">Millimeters (mm)</option><option value="25.4">Inches (in)</option>
         </select>
+        <small id="unitsHint">STL has no units. Check dimensions below.</small>
         <label for="scale">Export scale</label>
         <select id="scale">
           <option value="1">1:1</option><option value="2">1:2</option><option value="5">1:5</option>

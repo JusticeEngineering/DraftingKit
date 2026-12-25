@@ -33,8 +33,12 @@ the engine, run `node Web/bundle.mjs /path/to/sample.stl`.
 
 ## Drawing conventions
 
-STL has no unit metadata. Select the model units before exporting. The default
-is meters. The dimension readout and the SVG width and height are in millimeters.
+STL has no unit metadata. **Auto** estimates units from the longest dimension
+of the model. It assumes millimeters for extents of 10 or more and meters for
+smaller values. Check the displayed dimensions and choose a specific unit
+if needed. A manual selection applies to subsequent imports until changed.
+The dimension readout and SVG width and height are in millimeters. Hover
+over a view's download button to see its dimensions on paper.
 
 | View | DraftingCore azimuth | Elevation | Default scale | Hidden lines |
 | --- | ---: | ---: | ---: | --- |
@@ -46,7 +50,10 @@ is meters. The dimension readout and the SVG width and height are in millimeters
 The isometric view uses half the selected print scale. Visible lines are
 1.05 pt and hidden lines are 0.42 pt with a 4 pt / 3 pt dash pattern.
 Each edge of the image has a 2.1 pt margin. Screen previews fit the available
-space. Downloads preserve the original SVG strings with physical dimensions.
+space. Exported drawings wider than 210 mm, taller than 150 mm, or larger
+than 512 KiB include a screen-only stylesheet that fits the drawing to the
+browser window and keeps the strokes readable. Physical dimensions, vector
+coordinates, and print line weights stay intact.
 
 Click any view to enlarge it. Use the arrow keys to cycle and Escape to close.
 Open or drop an ASCII or binary STL to redraw. **Restore sample** resets the
@@ -69,8 +76,8 @@ The signed wasm32 byte count cannot represent files of 2 GiB or more.
 
 For SVGs over 512 KiB, the worker draws a 2048-pixel preview with
 `OffscreenCanvas` when available. This keeps large collections of line
-elements out of the page. Individual downloads and ZIP entries both use the
-original Swift SVG bytes. Hover over the elapsed time to see the worker's
+elements out of the page. Individual downloads and ZIP entries contain the
+same complete vector drawing. Hover over the elapsed time to see the worker's
 WebAssembly memory high-water mark, which excludes browser and graphics memory.
 
 ## Offline browser tests
@@ -95,6 +102,7 @@ BROWSER=firefox node Web/test-browser.cjs /path/to/native/
 ```
 
 The tests disable networking, compare individual downloads with ZIP entries,
+open an oversized SVG to check screen visibility and print dimensions,
 exercise controls and error recovery, and save downloads, screenshots and
 `verification.json` under `Web/dist/<browser>/`. Only the test runner reads
 native reference SVGs.

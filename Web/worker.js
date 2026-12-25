@@ -39,16 +39,42 @@ const crcTable = Uint32Array.from({length: 256}, (_, n) => {
   return n;
 });
 
-function crc32(bytes) {
+function crc32(parts) {
   let crc = -1;
-  for (let i = 0; i < bytes.length; i++) crc = (crc >>> 8) ^ crcTable[(crc ^ bytes[i]) & 255];
+  for (const bytes of parts) {
+    for (let i = 0; i < bytes.length; i++) crc = (crc >>> 8) ^ crcTable[(crc ^ bytes[i]) & 255];
+  }
   return ~crc;
+}
+
+// Keep physical dimensions, print line weights and vector coordinates intact.
+// A standalone browser otherwise opens a large sheet on its top-left corner.
+const screenStyle = new TextEncoder().encode(`  <style>
+    @media screen {
+      svg:root { width: 96vw; height: 96vh; margin: 2vh 2vw; display: block; }
+      svg:root polyline { vector-effect: non-scaling-stroke; stroke-width: 1.25px; stroke-linecap: round; }
+      svg:root .hidden polyline { stroke-width: 0.75px; stroke-dasharray: 4px 3px; }
+    }
+  </style>
+`);
+const denseThreshold = 512 * 1024;
+
+function exportView(bytes, text) {
+  const [, width, height] = text.match(/^<svg width="([^"]+)mm" height="([^"]+)mm"/);
+  const paperSize = [width, height].map(v => Number(v).toFixed(1)).join(' × ') + ' mm';
+  const parts = [bytes];
+  if (width > 210 || height > 150 || bytes.length > denseThreshold) {
+    // Split at the ASCII header so even large drawings need no re-encoding.
+    const start = bytes.indexOf(10) + 1;
+    parts.splice(0, 1, bytes.subarray(0, start), screenStyle, bytes.subarray(start));
+  }
+  return {svg: new Blob(parts, {type: 'image/svg+xml'}), checksum: crc32(parts), paperSize};
 }
 
 // Dense views can have hundreds of thousands of polylines. Draw only the
 // screen copy in batches off the UI thread, keeping every vertex in the SVG.
 async function makePreview(svg, text) {
-  if (svg.size <= 512 * 1024) return {markup: text};
+  if (svg.size <= denseThreshold) return {markup: text};
   if (typeof OffscreenCanvas === 'undefined') return {bitmap: svg};
   const [, w, h] = text.match(/viewBox="0 0 (\S+) ([^"]+)"/);
   const scale = 2048 / Math.max(w, h);
@@ -114,23 +140,28 @@ self.onmessage = async ({data: {module, byteLength, units, scale, hidden}}) => {
       postMessage({error: 'No usable triangles found. Choose a valid ASCII or binary STL.'});
       return;
     }
-    const size = [0, 1, 2].map(i => engine.extent(i) * units);
+    // STL carries no units. Auto is a displayed estimate for parts and
+    // furniture. Always honor a manual unit choice, including on reimport.
+    const extent = [0, 1, 2].map(i => engine.extent(i));
+    const unitSize = units || (Math.max(...extent) >= 10 ? 1 : 1000);
+    const size = extent.map(length => length * unitSize);
     const views = [];
     for (const [index, name] of ['Plan', 'Isometric', 'Front', 'Right'].entries()) {
       postMessage({progress: (index + 1) + ' of 4 · ' + name});
       const denominator = name === 'Isometric' ? scale * 2 : scale;
       const dashed = hidden === 'all' || (hidden === 'front' && name === 'Front');
-      const length = engine.renderView(index, units, denominator, Number(dashed));
+      const length = engine.renderView(index, unitSize, denominator, Number(dashed));
       if (!length) {
         postMessage({error: 'Could not project the ' + name + ' view. Try a solid Z-up model.'});
         return;
       }
       const output = new Uint8Array(engine.memory.buffer, engine.outputAddress(), length);
-      const svg = new Blob([output], {type: 'image/svg+xml'});
-      const preview = await makePreview(svg, new TextDecoder().decode(output));
-      views.push({name, denominator, svg, checksum: crc32(output), ...preview});
+      const text = new TextDecoder().decode(output);
+      const file = exportView(output, text);
+      const preview = await makePreview(file.svg, text);
+      views.push({name, denominator, ...file, ...preview});
     }
-    postMessage({triangles, size, views, memory: engine.memory.buffer.byteLength, elapsed: performance.now() - start});
+    postMessage({triangles, unitSize, size, views, memory: engine.memory.buffer.byteLength, elapsed: performance.now() - start});
   } catch (error) {
     console.error(error);
     postMessage({error: 'This model could not be drawn. Try a smaller STL or simplify its geometry.'});
